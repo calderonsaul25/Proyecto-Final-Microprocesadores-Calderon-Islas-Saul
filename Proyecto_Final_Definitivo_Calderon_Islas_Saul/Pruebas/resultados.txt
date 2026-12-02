@@ -1,0 +1,4 @@
+Maximo error absoluto T (8 puntos): 0.3291 C
+Maximo error absoluto humedad (11 puntos): 0.0122 %RH
+Parser: 1 trama valida y 5 invalidas, OK
+No son mediciones fisicas ni pruebas de puerto serie.

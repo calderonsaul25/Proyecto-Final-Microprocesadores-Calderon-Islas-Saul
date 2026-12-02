@@ -1,0 +1,9 @@
+MATERIAL: AMT1001 de cuatro cables, STM32F103C8T6, FTDI de lógica 3.3 V, ST-Link, resistencia 10 kΩ y 15 kΩ (1 %), protoboard, cables, multímetro y alimentación regulada de 5 V.
+Sensor rojo VDD -> 5 V regulados (4.75 a 5.25 V).
+Sensor negro GND -> GND común.
+Sensor amarillo Hout -> PA0 (ADC1 IN0), máximo nominal 3.0 V.
+Sensor blanco Tout -> 10 kΩ en serie -> nodo PA1 (ADC1 IN1); 15 kΩ entre nodo PA1 y GND. El NTC interno está entre VDD y Tout. No conectar Tout directamente al ADC.
+STM32 PA9 -> RXD de FTDI; GND de FTDI -> GND común. TXD no se usa.
+Alimentar STM32 según la tarjeta y FTDI por USB. No unir salidas de fuentes. No aplicar 5 V a entradas ADC.
+Con NTC en corto, VDD 5.25 V y resistencias nominales, el máximo en PA1 es 3.15 V; con tolerancia 1 %, aproximadamente 3.18 V. Comprobar VDDA real y ambos nodos con multímetro antes de conectar PA0/PA1. No alimentar el sensor dejando el STM32 apagado y conectado a las señales.
+Programación: ST-Link a SWDIO (PA13), SWCLK (PA14), GND y referencia según el programador y la tarjeta. BOOT0 bajo para arranque desde Flash.

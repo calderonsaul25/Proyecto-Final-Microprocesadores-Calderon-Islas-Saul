@@ -1,0 +1,7 @@
+PRUEBAS DE SOFTWARE — no son pruebas del montaje.
+- GCC: compilación y ejecución de sensor_amt1001.c; resultados en Pruebas/resultados.txt.
+- Clang: revisión de sintaxis para Cortex-M3 de adc_dma.c, uart.c y startup.c.
+- GCC: revisión de sintaxis de main.c y sensor_amt1001.c.
+- Python: compileall y prueba de parse_record.
+- XML: archivo uvprojx bien formado; rutas locales de fuentes comprobadas.
+Pendientes: validación del proyecto en Keil, enlace ARM, descarga ST-Link, prueba física y mediciones reales. Las librerías originales del curso no se proporcionaron.

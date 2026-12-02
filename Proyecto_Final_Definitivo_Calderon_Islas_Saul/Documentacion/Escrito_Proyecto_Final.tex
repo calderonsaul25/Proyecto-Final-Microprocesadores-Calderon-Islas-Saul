@@ -1,0 +1,148 @@
+\documentclass[10pt,letterpaper,twocolumn]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage{lmodern,amsmath,graphicx,booktabs,url,caption,tikz}
+\usepackage[margin=1.75cm,columnsep=0.65cm]{geometry}
+\usepackage[ruled,vlined,linesnumbered,spanish,onelanguage]{algorithm2e}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{2pt}
+\captionsetup{font=small}
+\SetKwInput{KwData}{Datos}\SetKwInput{KwResult}{Resultado}
+\SetKw{Inicio}{inicio}\SetKw{Fin}{fin}
+\title{\vspace{-1.1cm}\textbf{Sistema de registro de temperatura y humedad con el sensor AMT1001 y el microcontrolador STM32F103C8}}
+\author{Calderon Islas Saul\\\small Universidad Nacional Autónoma de México, Facultad de Estudios Superiores Cuautitlán\\\small Microprocesadores}
+\date{\small 01/12/2026}
+\begin{document}
+\twocolumn[\maketitle\begin{@twocolumnfalse}
+\begin{abstract}
+Se presenta el diseño de un sistema de adquisición de temperatura y humedad relativa mediante el sensor analógico AMT1001. Se emplean dos canales del ADC de la STM32F103C8 y el DMA para guardar las conversiones en SRAM. El programa convierte los datos a unidades físicas y transmite registros de texto por USART1 hacia un módulo FTDI. En la computadora, un script de Python agrega una marca de tiempo y escribe un archivo CSV, que posteriormente se visualiza con pandas y matplotlib. La validación de la conversión en computadora, utilizando valores nominales de la hoja de datos, produjo errores máximos de 0.3291 °C y 0.0122 \%HR en los puntos ensayados. La compilación en Keil y la validación del montaje físico están pendientes.
+\end{abstract}\vspace{0.35cm}
+\end{@twocolumnfalse}]
+\section{Introducción}
+Los sistemas de monitoreo ambiental permiten obtener información útil para aplicaciones como ventilación, agricultura y control de procesos. En este proyecto se distinguen dos capas: la de percepción, donde el sensor y el microcontrolador adquieren las señales, y la de gateway, donde un adaptador convierte la comunicación serie a USB y la computadora procesa la información.
+
+El AMT1001 integra un sensor resistivo de humedad y un termistor NTC. La humedad se representa mediante un voltaje lineal de 0 a 3 V; la temperatura depende de la resistencia del NTC \cite{aosong}. La STM32F103C8 dispone de ADC de 12 bits, DMA e interfaces USART \cite{st,rm}. El objetivo es integrar estos recursos en un programa modular en C, acompañado de un proyecto para Keil µVision \cite{keil}, y registrar los datos mediante Python.
+\section{Funcionamiento del sistema}
+La figura \ref{fig:sistema} resume las etapas. Se emplea una secuencia ADC de dos conversiones cada tres segundos; una vez completada la transferencia DMA, la CPU procesa los datos y transmite la trama. El FTDI convierte UART a USB \cite{ftdi}.
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=0.45cm, every node/.style={font=\small}, box/.style={draw,rounded corners=1pt,align=center,minimum width=2.25cm,minimum height=.65cm}]
+\node[box] (s) {AMT1001};
+\node[box,right of=s,xshift=3.05cm] (a) {ADC1\\PA0 y PA1};
+\node[box,below of=a,yshift=-.65cm] (d) {DMA1\\SRAM};
+\node[box,left of=d,xshift=-3.05cm] (u) {CPU / USART1};
+\node[box,below of=u,yshift=-.65cm] (f) {FTDI / USB};
+\node[box,right of=f,xshift=3.05cm] (p) {Python\\CSV y gráficas};
+\draw[->] (s)--(a);\draw[->] (a)--(d);\draw[->] (d)--(u);\draw[->] (u)--(f);\draw[->] (f)--(p);
+\end{tikzpicture}
+\caption{Arquitectura propuesta del sistema.}\label{fig:sistema}
+\end{figure}
+\subsection{Sensor AMT1001}
+El módulo requiere una alimentación de 4.75 a 5.25 V. La salida Hout es lineal y la relación indicada por el fabricante es
+\begin{equation} H=\frac{V_H}{0.03}\quad[\%\mathrm{HR}].\end{equation}
+El intervalo especificado de medición es de 20 a 90 \%HR, con exactitud de $\pm5$ \%HR a 25 °C. El periodo nominal de actualización es 3 s \cite{aosong}.
+
+La terminal Tout corresponde a un termistor NTC de 10 k$\Omega$ cuyo otro extremo está conectado internamente a VDD. Para limitar la tensión aplicada al ADC se utiliza una resistencia serie $R_s=10$ k$\Omega$ y otra a tierra $R_f=15$ k$\Omega$, como muestra la figura \ref{fig:divisor}.
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small,scale=.9]
+\draw (0,3) node[above]{+5 V} --(0,2.7) --(-.27,2.5)--(.27,2.3)--(-.27,2.1)--(.27,1.9)--(0,1.7) --(0,1.45);
+\node[right] at (.4,2.2){NTC interno};
+\draw (0,1.45) node[left]{Tout} --(0,1.15)--(-.27,.95)--(.27,.75)--(-.27,.55)--(.27,.35)--(0,.15)--(0,-.1);
+\node[right] at (.4,.75){$R_s=10$ k$\Omega$};
+\draw (0,-.1)--(2,-.1) node[right]{PA1};\fill (0,-.1) circle(1.7pt);
+\draw (0,-.1)--(0,-.4)--(-.27,-.6)--(.27,-.8)--(-.27,-1)--(.27,-1.2)--(0,-1.4)--(0,-1.65);
+\node[right] at (.4,-.9){$R_f=15$ k$\Omega$};
+\draw (-.35,-1.65)--(.35,-1.65) (-.23,-1.77)--(.23,-1.77) (-.1,-1.89)--(.1,-1.89);
+\end{tikzpicture}
+\caption{Acondicionamiento de la salida de temperatura.}\label{fig:divisor}
+\end{figure}
+\begin{equation}V_T=V_{DD}\frac{R_f}{R_{NTC}+R_s+R_f}.\end{equation}
+\begin{equation}R_{NTC}=R_f\left(\frac{V_{DD}}{V_T}-1\right)-R_s.\end{equation}
+Con $V_{DD}=5.25$ V y un NTC en corto, el máximo nominal de $V_T$ es 3.15 V; con resistencias de 1\% resulta aproximadamente 3.18 V. Antes de conectar el ADC se debe comprobar que ambos nodos estén entre GND y la tensión real VDDA (nominalmente 3.3 V). Con el modelo beta del termistor:
+\begin{equation}T=\left(\frac{1}{T_0}+\frac{\ln(R_{NTC}/R_0)}{B}\right)^{-1}-273.15,\end{equation}
+donde $T_0=298.15$ K, $R_0=10$ k$\Omega$ y $B=3435$ K \cite{aosong}. Los valores de alimentación y resistencias se concentran en \texttt{config.h} para permitir el ajuste con multímetro.
+\subsection{Microcontrolador}
+El STM32F103C8 cuenta con un núcleo Cortex-M3, 64 KiB de Flash y 20 KiB de SRAM \cite{st}. La configuración propuesta conserva el reloj interno HSI de 8 MHz después del reinicio, sin PLL. APB2 opera a 8 MHz y el ADC a 4 MHz (divisor 2), por debajo de su límite de 14 MHz \cite{rm}. SysTick se utiliza por sondeo para establecer la espera nominal de 3 s. La tabla \ref{tab:pines} indica las conexiones principales; las tierras deben estar unidas.
+\begin{table}[ht]\centering\small
+\caption{Terminales del STM32F103C8.}\label{tab:pines}
+\begin{tabular}{lll}\toprule Terminal & Función & Conexión\\\midrule PA0 & ADC1 IN0 & Hout\\ PA1 & ADC1 IN1 & Divisor NTC\\ PA9 & USART1 TX & RXD FTDI\\ GND & Referencia & Tierra común\\\bottomrule\end{tabular}
+\end{table}
+\subsection{Memorias}
+El programa se ubica en Flash a partir de 0x08000000; las variables, pila y muestras se encuentran en SRAM desde 0x20000000. DMA1 canal 1 transfiere dos palabras de 16 bits desde el registro ADC1\_DR (0x4001244C) a un arreglo de cuatro bytes. La primera corresponde a humedad y la segunda a temperatura. Se utiliza modo normal, no circular: se rearma el DMA antes de cada secuencia y se espera la bandera de transferencia completa. Así la CPU no procesa un par de datos incompleto. En la computadora, el CSV conserva los registros de manera persistente.
+\subsection{Interfaces usadas}
+\textbf{ADC1.} Se configuran PA0 y PA1 en modo analógico. Los canales 0 y 1 se convierten en secuencia, con 239.5 ciclos de muestreo por canal. Una conversión dura aproximadamente $(239.5+12.5)/4\,\mathrm{MHz}=63$ µs. Se calibra el ADC antes de adquirir datos \cite{rm}.
+
+\textbf{DMA1.} Se configura el canal 1 de periférico a memoria, con incremento de la dirección de destino, tamaño de 16 bits y dos transferencias. Si la transferencia no concluye, se descarta la lectura.
+
+\textbf{USART1 y FTDI.} Se emplean 9600 baudios, ocho bits, sin paridad y un bit de parada (8N1). El adaptador debe utilizar niveles lógicos de 3.3 V. PA9 se conecta a RXD y se comparte tierra. No se necesita transmitir de la computadora hacia el microcontrolador.
+
+\textbf{Gateway.} Se envían cinco campos separados por comas: tiempo nominal en ms, humedad en \%HR, temperatura en °C y voltajes de ambos canales. Ejemplo de sintaxis, no medición: \texttt{3000,50.00,25.00,1.500,2.143}. El programa \texttt{registrar.py} recibe las líneas mediante pySerial \cite{serial}, verifica su estructura y guarda los campos junto con la fecha y hora de la computadora. \texttt{graficar.py} abre el CSV mediante pandas \cite{pandas} y crea las gráficas con matplotlib \cite{mpl}.
+\subsection{Algoritmo del programa}
+El firmware se divide en los módulos \texttt{adc\_dma}, \texttt{uart}, \texttt{sensor\_amt1001} y \texttt{main}. Los algoritmos 1 a 3 describen la adquisición, el procesamiento y la integración del gateway.
+\begin{algorithm}[ht]\small
+\caption{Adquisición ADC con DMA}
+\KwData{PA0, PA1; arreglo de 2 palabras}
+\KwResult{Par de códigos ADC o error}
+\Inicio\;
+Habilitar relojes y configurar entradas analógicas\;
+Configurar secuencia ADC1: canal 0, canal 1\;
+Configurar tiempo de muestreo y calibrar ADC\;
+Rearmar DMA1 canal 1: 2 transferencias de 16 bits\;
+Iniciar conversiones por software\;
+\eIf{DMA completa la transferencia}{Leer las dos muestras\;}{Descartar adquisición y señalar error\;}
+\Fin\;
+\end{algorithm}
+\begin{algorithm}[ht]\small
+\caption{Conversión a unidades físicas}
+\KwData{Códigos $c_H$, $c_T$; constantes de config.h}
+\KwResult{Humedad, temperatura y voltajes}
+\Inicio\;
+$V_H\leftarrow c_H\,V_{DDA}/4095$\;
+$V_T\leftarrow c_T\,V_{DDA}/4095$\;
+$H\leftarrow V_H/0.03$\;
+Calcular $R_{NTC}$ con la ecuación (3)\;
+\eIf{voltaje y resistencia válidos}{Calcular $T$ con la ecuación (4)\;}{Señalar temperatura inválida\;}
+\Fin\;
+\end{algorithm}
+\begin{algorithm}[ht]\small
+\caption{Funcionamiento del sistema completo}
+\KwData{Periodo de envío nominal: 3000 ms}
+\Inicio\;
+Inicializar USART1 y ADC con DMA\;
+\While{el microcontrolador está encendido}{Esperar 3000 ms con SysTick\; Adquirir y convertir (algoritmos 1 y 2)\; \If{lectura válida}{Formar trama CSV y enviar por USART1\;} }
+En la computadora: abrir puerto serie\;
+\While{el registrador está activo}{Leer línea de texto\; \If{campos válidos}{Agregar fecha y hora; guardar fila CSV\;} }
+Abrir CSV y generar gráficas\;
+\Fin\;
+\end{algorithm}
+\section{Análisis de resultados}
+\subsection{Validación de la conversión}
+Se compiló en computadora el módulo \texttt{sensor\_amt1001.c} con GCC y se probaron ocho valores nominales de resistencia extraídos de la tabla detallada del fabricante \cite{aosong}. Se calculó el voltaje del divisor propuesto, se redondeó al código ADC de 12 bits y se ejecutó la conversión del módulo C. La tabla \ref{tab:res} muestra los resultados; no se trata de mediciones físicas.
+\begin{table}[ht]\centering\small
+\caption{Prueba de conversión con resistencias nominales.}\label{tab:res}
+\begin{tabular}{rrrrr}\toprule $T$ (°C)&$R$ (k$\Omega$)&ADC&$T_c$ (°C)&Error\\\midrule
+0&28.267&1747&0.33&+0.33\\10&18.280&2150&10.16&+0.16\\20&12.151&2505&20.04&+0.04\\25&10.000&2659&25.00&0.00\\30&8.279&2797&29.98&-0.02\\40&5.768&3025&39.96&-0.04\\50&4.101&3198&49.99&-0.01\\60&2.970&3327&60.08&+0.08\\\bottomrule\end{tabular}
+\end{table}
+\begin{figure}[ht]\centering\includegraphics[width=\columnwidth]{../Pruebas/error_conversion.png}\caption{Error de conversión calculado; datos nominales, no experimentales.}\end{figure}
+El error absoluto máximo fue 0.3291 °C entre los ocho puntos ensayados. En humedad, al evaluar once valores de 0 a 100 \%HR en pasos de diez, el error de cuantización máximo fue 0.0122 \%HR. Esto no equivale a la exactitud del equipo, pues no incluye tolerancias del sensor, del divisor ni de las alimentaciones.
+\subsection{Resolución y fuentes de error}
+Una cuenta del ADC representa aproximadamente 0.806 mV con VDDA de 3.3 V, o 0.027 \%HR en la señal de humedad. El modelo beta aproxima la característica del termistor. La desviación de las resistencias y de VDD o VDDA puede modificar significativamente la temperatura calculada. Se recomienda medir las tensiones y compararlas con las constantes del firmware. La actualización interna de humedad justifica el intervalo de transmisión de tres segundos.
+\subsection{Registro y validación pendiente}
+Se comprobó la función de análisis de tramas de Python con una línea válida y cinco líneas inválidas, incluyendo valores no finitos. Los archivos de prueba y el CSV teórico se adjuntan en la carpeta \texttt{Pruebas}. No se ha realizado una captura por FTDI ni una compilación completa en Keil. Para validar el montaje se debe registrar una serie real, revisar que los valores cambien de manera coherente con el ambiente y comparar con un termohigrómetro de referencia. Las gráficas reales se obtendrán con el script entregado.
+\section{Conclusión}
+El diseño integra la adquisición de señales analógicas, su transferencia por DMA a SRAM y la comunicación USART con una computadora. La separación en módulos permite identificar la configuración de cada periférico y modificar las funciones del sensor sin alterar el programa de registro. Las pruebas numéricas permiten verificar la coherencia de las conversiones para los puntos seleccionados, pero no reemplazan la verificación eléctrica ni la prueba física. El proyecto para Keil se preparó con módulos propios por registros; queda pendiente su compilación y la adaptación a las librerías originales del curso, que no se encuentran disponibles en los archivos de trabajo.
+\begin{thebibliography}{10}\small
+\bibitem{aosong} Aosong Electronics, \textit{Temperature and Humidity Module AM1001/AMT1001 Product Manual}, hoja de datos, material del curso, pp. 2--7.
+\bibitem{st} STMicroelectronics, \textit{STM32F103C8}, ficha de producto. \url{https://www.st.com/en/microcontrollers-microprocessors/stm32f103c8.html}.
+\bibitem{rm} STMicroelectronics, \textit{RM0008 Reference manual}, rev. 21, 2021. \url{https://www.st.com/resource/en/reference_manual/cd00171190.pdf}.
+\bibitem{keil} Arm Keil, \textit{Keil µVision IDE}. \url{https://www.keil.com/uvision/}.
+\bibitem{ftdi} FTDI, \textit{FT232R USB UART IC Datasheet}. \url{https://ftdichip.com/products/ft232rl/}.
+\bibitem{serial} C. Liechti, \textit{pySerial documentation}. \url{https://pyserial.readthedocs.io/}.
+\bibitem{pandas} W. McKinney, ``Data Structures for Statistical Computing in Python,'' Proc. SciPy, 2010, pp. 56--61.
+\bibitem{mpl} J. D. Hunter, ``Matplotlib: A 2D Graphics Environment,'' \textit{Computing in Science \& Engineering}, vol. 9, no. 3, pp. 90--95, 2007.
+\end{thebibliography}
+\paragraph{Nota de elaboración.} Se utilizó ChatGPT como apoyo para revisar el código, documentar el sistema y preparar las pruebas numéricas. Los resultados de hardware quedan pendientes de verificación.
+\end{document}
